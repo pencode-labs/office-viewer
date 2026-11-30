@@ -94,7 +94,8 @@
 }
 
 /* Grid children are supplied by the host for the current two-axis window. */
-.office-content .sheet-grid { position: relative; margin: 0; }
+/* Keep the final row and column clear of the native 10px overlay scrollbars. */
+.office-content .sheet-grid { position: relative; box-sizing: content-box; margin: 0; padding: 0 10px 10px 0; }
 .office-content .pencode-grid-cell { position: absolute; box-sizing: border-box; padding: 0 6px; border-right: 1px solid var(--vscode-editorGroup-border); border-bottom: 1px solid var(--vscode-editorGroup-border); line-height: 20px; white-space: pre; overflow: hidden; overflow-wrap: normal; }
 .office-content .pencode-grid-cell:empty { overflow: visible; }
 .office-content .pencode-grid-header { background: var(--vscode-editorWidget-background); font-weight: 600; }

@@ -68,6 +68,7 @@ test('Excel resolves relationships, strings, cached formulas, dates and all spar
   assert.match(first, /data-ref="sheet-0"[^>]*aria-pressed="true"/);
   assert.match(first, /data-pencode-selectable data-pencode-searchable data-pencode-preserve-whitespace/);
   assert.match(first, /data-pencode-highlight-rows/);
+  assert.match(first, /data-pencode-autofit-rows/);
   assert.match(first, /data-pencode-highlight-cells/);
   assert.equal(document.event('next'), false);
   assert.equal(document.event('sheet-1'), true);
