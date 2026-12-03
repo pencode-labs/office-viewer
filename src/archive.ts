@@ -32,11 +32,10 @@ export function text(node: XmlNode | undefined): string {
 }
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 interface ZipEntry { offset: number; size: number; packed: number; method: number; crc: number }
-export class Archive {
-  private readonly files = new Map<string, ZipEntry>();
+export class OfficeFile {
   private fd?: number;
   private data?: Uint8Array;
-  private size: number;
+  readonly size: number;
   constructor(source: Uint8Array | string) {
     if (typeof source === 'string') {
       this.fd = openSync(source, 'r');
@@ -49,11 +48,10 @@ export class Archive {
       if (source.length > 32 << 20) throw new Error('Office 预览只支持不超过 32 MiB 的普通文件');
       this.data = source; this.size = source.length;
     }
-    try { this.index(); } catch (error) { this.close(); throw error; }
   }
   close(): void { if (this.fd !== undefined) { closeSync(this.fd); this.fd = undefined; } this.data = undefined; }
-  private read(offset: number, length: number): Buffer {
-    if (offset < 0 || length < 0 || offset+length > this.size) throw new Error('Office ZIP 范围无效');
+  read(offset: number, length: number): Buffer {
+    if (offset < 0 || length < 0 || offset+length > this.size) throw new Error('Office 文件读取范围无效');
     if (this.data) return Buffer.from(this.data.buffer, this.data.byteOffset+offset, length);
     if (this.fd === undefined) throw new Error('Office 文件已关闭');
     const result = Buffer.allocUnsafe(length);
@@ -64,6 +62,14 @@ export class Archive {
       used += n;
     }
     return result;
+  }
+}
+
+export class Archive extends OfficeFile {
+  private readonly files = new Map<string, ZipEntry>();
+  constructor(source: Uint8Array | string) {
+    super(source);
+    try { this.index(); } catch (error) { this.close(); throw error; }
   }
   private index(): void {
     const tail = this.read(Math.max(0, this.size-65557), Math.min(this.size, 65557));

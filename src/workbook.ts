@@ -1,6 +1,7 @@
 import { Archive, attr, child, children, descendants, tag, text } from './archive.js';
 import type { XmlNode } from './archive.js';
-import { escape } from './render.js';
+import { GridSheet } from './grid.js';
+import type { Cell, GridWindow } from './grid.js';
 import { elements, parseXml, rangeAttribute } from './xml.js';
 import type { XmlRange } from './xml.js';
 export interface Sheet { name: string; part: string }
@@ -95,27 +96,14 @@ export class Workbook {
   }
   open(index: number): SheetData { return new SheetData(this, this.sheets[index]!); }
 }
-export interface GridWindow {
-  request: number; offset: number; firstRow: number; endRow: number;
-  firstColumn: number; endColumn: number; all: boolean; metadata: boolean;
-}
-type Cell = [number, number, string, number];
-let sourceID = 0;
-export class SheetData {
-  readonly source = `office-sheet-${++sourceID}`;
+class SheetData extends GridSheet {
   private readonly xml: string;
   // Three integers per populated row, rather than a permanent XML object tree.
   private readonly rows: number[] = [];
   private readonly widths = new Map<number, number>();
   private readonly heights = new Map<number, number>();
-  private readonly defaultWidth: number;
-  private readonly defaultHeight: number;
-  private transfer?: { request: number; offset: number; iterator: Generator<string>; pending: Buffer; used: number; done: boolean };
-  readonly deferred: boolean;
-  private readonly inline: Cell[] = [];
-  rowCount = 0;
-  columnCount = 0;
-  constructor(private readonly book: Workbook, readonly sheet: Sheet) {
+  constructor(private readonly book: Workbook, sheet: Sheet) {
+    super();
     const source = this.xml = book.archive.source(sheet.part);
     const format = elements(source, 'sheetFormatPr').next().value;
     this.defaultWidth = columnPixels(format ? rangeAttribute(source, format, 'defaultColWidth') : '', 64);
@@ -147,16 +135,16 @@ export class SheetData {
     // Inline only genuinely small payloads, including shared-string expansion.
     // Large sheets never format their offscreen cells during initial opening.
     let budget = book.alignments.reduce((n, css) => n+css.length*6+8, 0) + (this.widths.size+this.heights.size)*32;
-    this.deferred = source.length > 64 << 10 || budget > 64 << 10;
-    if (!this.deferred) {
+    if (source.length <= 64 << 10 && budget <= 64 << 10) {
+      this.inline = [];
       for (const cell of this.cells()) {
         budget += cell[2].length*6+64;
-        if (budget > 64 << 10) { this.deferred = true; this.inline.length = 0; break; }
+        if (budget > 64 << 10) { this.inline = undefined; break; }
         this.inline.push(cell);
       }
     }
   }
-  private *cells(window?: GridWindow): Generator<Cell> {
+  protected *cells(window?: GridWindow): Generator<Cell> {
     let low = 0, high = this.rows.length / 3;
     if (window && !window.all) {
       while (low < high) {
@@ -182,59 +170,11 @@ export class SheetData {
       }
     }
   }
-  private metadata() {
+  protected override metadata() {
     return {
       styles: ['', ...this.book.alignments],
       rowSizes: Array.from(this.heights, ([r, size]): [number, number] => [r, Math.max(21, size)]).filter(([, size]) => size !== Math.max(21, this.defaultHeight)),
       columnSizes: Array.from(this.widths).filter(([, size]) => size !== this.defaultWidth),
     };
-  }
-  private *json(window: GridWindow): Generator<string> {
-    yield '{';
-    if (window.metadata) {
-      const metadata = this.metadata();
-      for (const [key, values] of Object.entries(metadata)) {
-        yield `"${key}":[`;
-        let separator = '';
-        for (const value of values) { yield separator+JSON.stringify(value); separator = ','; }
-        yield '],';
-      }
-    }
-    yield '"cells":[';
-    let separator = '';
-    for (const cell of this.cells(window)) { yield separator+JSON.stringify(cell); separator = ','; }
-    yield ']}';
-  }
-  chunk(window: GridWindow): string {
-    for (const value of [window.request, window.offset, window.firstRow, window.endRow, window.firstColumn, window.endColumn]) {
-      if (!Number.isSafeInteger(value) || value < 0) throw new Error('无效的表格窗口');
-    }
-    if (!window.offset) this.transfer = { request: window.request, offset: 0, iterator: this.json(window), pending: Buffer.alloc(0), used: 0, done: false };
-    const transfer = this.transfer;
-    if (!transfer || transfer.request !== window.request || transfer.offset !== window.offset) return '';
-    const bytes = Buffer.allocUnsafe(64 << 10);
-    let length = 0;
-    while (length < bytes.length) {
-      if (transfer.used === transfer.pending.length) {
-        const next = transfer.iterator.next();
-        if (next.done) { transfer.done = true; break; }
-        transfer.pending = Buffer.from(next.value); transfer.used = 0;
-      }
-      const count = Math.min(bytes.length-length, transfer.pending.length-transfer.used);
-      transfer.pending.copy(bytes, length, transfer.used, transfer.used+count);
-      transfer.used += count; length += count;
-    }
-    const payload = { source: this.source, request: window.request, offset: window.offset, done: transfer.done, data: bytes.subarray(0, length).toString('base64') };
-    transfer.offset += length;
-    if (transfer.done) this.transfer = undefined;
-    return `<div data-pencode-grid-chunk="${escape(JSON.stringify(payload))}"></div>`;
-  }
-  render(): string {
-    const grid = {
-      rows: Math.max(100, this.rowCount), columns: Math.max(26, this.columnCount),
-      rowHeight: Math.max(21, this.defaultHeight), columnWidth: this.defaultWidth,
-      ...this.deferred ? { source: this.source, styles: [''], cells: [] } : { ...this.metadata(), cells: this.inline },
-    };
-    return `<div class="sheet-grid" data-ref="office-grid" data-pencode-highlight-rows data-pencode-highlight-cells data-pencode-autofit-rows data-pencode-grid="${escape(JSON.stringify(grid))}"></div>`;
   }
 }

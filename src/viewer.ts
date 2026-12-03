@@ -7,7 +7,8 @@ import { escape } from './render.js';
 import { PagedPreview } from './pages.js';
 import { Workbook } from './workbook.js';
 import { elements, parseXml } from './xml.js';
-import type { SheetData, GridWindow } from './workbook.js';
+import { CsvSheet, readCsv } from './csv.js';
+import type { GridSheet, GridWindow } from './grid.js';
 import type { EditorMessage, EditorReply, Input } from '@pencode/peb';
 const css = readFileSync(new URL('../resources/viewer.css', import.meta.url), 'utf8');
 function iconButton(ref: string, label: string, icon: string, disabled = false): string {
@@ -28,9 +29,9 @@ function slideSummary(source: string): string {
 }
 
 export class OfficeDocument {
-  private readonly archive: Archive;
+  private readonly archive?: Archive;
   private readonly book?: Workbook;
-  private sheet?: SheetData;
+  private sheet?: GridSheet;
   private readonly slides: string[] = [];
   private preview?: PagedPreview;
   private word?: Awaited<ReturnType<typeof import('./word-preview.js').renderWord>>;
@@ -40,10 +41,14 @@ export class OfficeDocument {
   private slideHeight = 540;
   private slideText = false;
   private index = 0;
-  get sheetName(): string | undefined { return this.sheet?.sheet.name; }
-  constructor(readonly path: string, data: Uint8Array | string = path, sheetName?: string) {
-    this.archive = new Archive(data);
+  get sheetName(): string | undefined { return this.book?.sheets[this.index]?.name; }
+  constructor(readonly path: string, data?: Uint8Array | string, sheetName?: string) {
     const extension = extname(path).toLowerCase();
+    if (extension === '.csv') {
+      this.sheet = new CsvSheet(typeof data === 'string' ? data : readCsv(data ?? path));
+      return;
+    }
+    this.archive = new Archive(data ?? path);
     try {
       if (extension === '.docx') this.archive.source('word/document.xml');
       if (extension === '.xlsx') {
@@ -66,13 +71,14 @@ export class OfficeDocument {
         }
         if (!this.slides.length) throw new Error('PowerPoint 文件没有可预览的幻灯片');
       }
-      if (!['.docx', '.xlsx', '.pptx'].includes(extension)) throw new Error('请选择 .docx、.xlsx 或 .pptx 文件');
+      if (!['.docx', '.xlsx', '.pptx'].includes(extension)) throw new Error('请选择 .docx、.xlsx、.csv 或 .pptx 文件');
     } catch (error) { this.archive.close(); throw error; }
   }
-  static async open(path: string, sheetName?: string): Promise<OfficeDocument> {
-    const document = new OfficeDocument(path, path, sheetName);
+  static async open(path: string, sheetName?: string, content?: string): Promise<OfficeDocument> {
+    const extension = extname(path).toLowerCase();
+    const document = new OfficeDocument(path, extension === '.csv' ? content : undefined, sheetName);
+    if (!document.archive) return document;
     try {
-      const extension = extname(path).toLowerCase();
       if (extension === '.docx') {
         const { renderWord } = await import('./word-preview.js');
         document.word = await renderWord(document.archive.rendererPackage('word'));
@@ -93,7 +99,7 @@ export class OfficeDocument {
     catch { this.presentation = undefined; }
   }
 
-  close(): void { this.archive.close(); }
+  close(): void { this.archive?.close(); }
   chunk(ref: string, value: string): Input<EditorReply> {
     if (this.sheet?.source !== ref) return {};
     const html = this.sheet.chunk(JSON.parse(value) as GridWindow);
@@ -126,7 +132,7 @@ export class OfficeDocument {
 
   private slideThumbnails(): string[] {
     return this.thumbnails ??= this.slides.map(part => {
-      try { return slideSummary(this.archive.source(part)); }
+      try { return slideSummary(this.archive!.source(part)); }
       catch { return ''; }
     });
   }
@@ -138,10 +144,10 @@ export class OfficeDocument {
       return iconButton(ref, label, icon, disabled);
     };
     let navigation = '', sidebar = '', body = '';
-    const kind = this.book ? 'excel' : this.slides.length ? 'powerpoint' : 'word';
+    const kind = this.sheet ? 'excel' : this.slides.length ? 'powerpoint' : 'word';
     let contentClass = 'word';
-    if (this.book && this.sheet) {
-      navigation = '<nav class="sheet-tabs" aria-label="工作表">' + this.book.sheets.map((s, i) => {
+    if (this.sheet) {
+      if (this.book) navigation = '<nav class="sheet-tabs" aria-label="工作表">' + this.book.sheets.map((s, i) => {
         events.push({ ref: `sheet-${i}`, kind: 'click' });
         return `<button type="button" data-ref="sheet-${i}" title="${escape(s.name)}" aria-pressed="${i === this.index}">${escape(s.name)}</button>`;
       }).join('') + '</nav>';
@@ -171,7 +177,7 @@ export class OfficeDocument {
         navigation = `<button class="slide-mode" type="button" data-ref="slide-text" aria-pressed="${textMode}">文本视图</button>`;
       }
       if (textMode) {
-        this.preview ??= new PagedPreview(this.archive, this.slides[this.index]!, false);
+        this.preview ??= new PagedPreview(this.archive!, this.slides[this.index]!, false);
         body = `<div class="presentation-text">${this.preview.render()}</div>`;
       } else {
         this.preview = undefined;
@@ -180,7 +186,7 @@ export class OfficeDocument {
     } else if (this.word) {
       body = this.word.html;
     } else {
-      this.preview ??= new PagedPreview(this.archive, 'word/document.xml', true);
+      this.preview ??= new PagedPreview(this.archive!, 'word/document.xml', true);
       body = `<div class="word-fallback">${this.preview.render()}</div>`;
     }
     if (this.preview && (this.preview.index || this.preview.next)) {
@@ -214,7 +220,7 @@ export function createViewer(signal: AbortSignal): (message: EditorMessage) => P
       if (!['open', 'documentchange'].includes(message.event.kind) && message.event.ref !== 'reload') return {};
       const sheetName = message.event.kind === 'documentchange' && document?.path === message.path ? document.sheetName : undefined;
       document?.close(); document = undefined;
-      const next = await OfficeDocument.open(message.path, sheetName);
+      const next = await OfficeDocument.open(message.path, sheetName, message.binary ? undefined : message.content);
       try { const reply = next.view(); document = next; return reply; }
       catch (error) { next.close(); throw error; }
     } catch (error) {

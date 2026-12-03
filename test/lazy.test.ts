@@ -8,7 +8,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { decode, encode, EditorReplyCodec, EditorMessageCodec, HelloCodec, Kind, Reader, Writer } from '@pencode/peb';
 import { Archive } from '../src/archive.js';
 import { OfficeDocument } from '../src/viewer.js';
-import type { GridWindow } from '../src/workbook.js';
+import type { GridWindow } from '../src/grid.js';
 
 const zip = (files: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(files).map(([name, data]) => [name, strToU8(data)])));
 const html = (document: OfficeDocument) => document.view().view!.html!;
@@ -92,6 +92,20 @@ test('small sheet with an oversized shared string also defers its transfer', () 
   const first = attribute<GridPayload>(html(document), 'data-pencode-grid');
   assert.deepEqual(first.cells, []);
   assert.equal(fetchGrid(document, first.source).data.cells[0]![2], value);
+});
+test('CSV fetches distant rows and columns and streams full text for search and copy', () => {
+  const prefix = '\n'.repeat(100) + '"长,文""字\n' + '🙂'.repeat(20000) + '",';
+  const csv = prefix + ','.repeat(25) + '末列\r\n';
+  const document = new OfficeDocument('/large.csv', csv);
+  const initial = attribute<GridPayload>(html(document), 'data-pencode-grid');
+  assert.equal(initial.rows, 101);
+  assert.equal(initial.columns, 27);
+  assert.deepEqual(initial.cells, []);
+  const window = fetchGrid(document, initial.source, { firstRow: 101, endRow: 102, firstColumn: 27, endColumn: 28 });
+  assert.deepEqual(window.data.cells, [[101, 27, '末列', 0]]);
+  const full = fetchGrid(document, initial.source, { request: 2, all: true });
+  assert.ok(full.replies > 1);
+  assert.deepEqual(full.data.cells, [[101, 1, '长,文"字\n' + '🙂'.repeat(20000), 0], [101, 27, '末列', 0]]);
 });
 test('Word and PowerPoint render bounded balanced segments with backward navigation', () => {
   const paragraphs = Array.from({ length: 4500 }, (_, i) => `<w:p><w:r><w:t>${String(i).padStart(5, '0')} ${'长文本🙂&amp;&lt;'.repeat(24)}</w:t></w:r></w:p>`);

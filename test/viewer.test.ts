@@ -97,6 +97,33 @@ test('Excel draws blank cells beyond small sheets and preserves larger sheet ext
     assert.doesNotMatch(view, /<t[drh]\b/);
   }
 });
+test('CSV preserves field text, empty positions and quoted record separators', () => {
+  const csv = '\uFEFF"编号",说明,,,\r\n001,"逗号, ""引号""\r\n换行",, =1+1 ,<tag>\n\r末行,' + ','.repeat(26);
+  const view = html(new OfficeDocument('/data.CSV', Buffer.from(csv)));
+  assert.doesNotMatch(view, /<tag>|sheet-tabs/);
+  assert.equal(grid(view).columns, 28);
+  assert.deepEqual(grid(view).cells, [
+    [1, 1, '编号', 0], [1, 2, '说明', 0], [2, 1, '001', 0], [2, 2, '逗号, "引号"\r\n换行', 0],
+    [2, 4, ' =1+1 ', 0], [2, 5, '<tag>', 0], [4, 1, '末行', 0],
+  ]);
+  for (const value of ['', '\uFEFF', ',"",\r\n']) {
+    assert.deepEqual(grid(html(new OfficeDocument('/empty.csv', value))).cells, []);
+  }
+});
+test('CSV refresh uses the current editor snapshot, including unsaved and empty text', async () => {
+  const abort = new AbortController(), handle = createViewer(abort.signal);
+  const directory = await mkdtemp(join(tmpdir(), 'pencode-csv-'));
+  const path = join(directory, 'data.csv');
+  try {
+    await writeFile(path, 'disk');
+    assert.deepEqual(grid((await handle(message(path))).view!.html!).cells, [[1, 1, 'disk', 0]]);
+    const update = (content: string) => handle({ ...message(path, 'documentchange'), binary: false, content });
+    assert.match((await update('"unfinished')).view!.html!, /CSV 字段缺少结束引号/);
+    assert.deepEqual(grid((await update('"draft",2')).view!.html!).cells, [[1, 1, 'draft', 0], [1, 2, '2', 0]]);
+    assert.deepEqual(grid((await update('')).view!.html!).cells, []);
+    assert.equal(await readFile(path, 'utf8'), 'disk');
+  } finally { abort.abort(); await rm(directory, { recursive: true, force: true }); }
+});
 test('Excel uses saved column widths, row heights and alignment without expanding long-text columns', () => {
   const data = zip({
     'xl/workbook.xml': '<workbook><sheets><sheet name="Sheet1" r:id="r1"/></sheets></workbook>',
