@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { zipSync, strToU8 } from 'fflate';
-import { decode, encode, EditorReplyCodec, EditorMessageCodec, HelloCodec, Kind, Reader, Writer } from '@pencode/peb';
+import { Capability, decode, encode, EditorReplyCodec, EditorMessageCodec, HelloCodec, Kind, Reader, Writer } from '@pencode/peb';
 import { Archive } from '../src/archive.js';
 import { OfficeDocument } from '../src/viewer.js';
 import type { GridWindow } from '../src/grid.js';
@@ -168,7 +168,7 @@ test('actual Node PEB process streams an oversized cell without enlarging protoc
   const exited = new Promise<number | null>((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
   const reader = new Reader(child.stdout), writer = new Writer(child.stdin);
   try {
-    await writer.send(Kind.Initialize, 1, encode(HelloCodec, { host: 'pencode', capabilities: 511 }));
+    await writer.send(Kind.Initialize, 1, encode(HelloCodec, { host: 'pencode', capabilities: Capability.All }));
     assert.equal((await reader.read())?.kind, Kind.Register);
     const value = '中文🙂'.repeat(240000), path = join(directory, 'large.xlsx');
     await writeFile(path, workbook('<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>', `<sst><si><t>${value}</t></si></sst>`));

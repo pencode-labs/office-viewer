@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import test from 'node:test';
 import { zipSync, strToU8 } from 'fflate';
-import { decode, encode, EditorMessageCodec, EditorReplyCodec, HelloCodec, ContributionsCodec, Kind, Reader, Writer } from '@pencode/peb';
+import { Capability, decode, encode, EditorMessageCodec, EditorReplyCodec, HelloCodec, ContributionsCodec, Kind, Reader, Writer } from '@pencode/peb';
 import { createViewer, OfficeDocument } from '../src/viewer.js';
 import { columnName, columnNumber } from '../src/workbook.js';
 function zip(files: Record<string, string>): Uint8Array { return zipSync(Object.fromEntries(Object.entries(files).map(([name, data]) => [name, strToU8(data)]))); }
@@ -223,7 +223,7 @@ test('bundled JavaScript serves PEB requests under the actual host runtime', asy
   const exited = new Promise<number | null>((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
   const reader = new Reader(child.stdout), writer = new Writer(child.stdin);
   try {
-    await writer.send(Kind.Initialize, 1, encode(HelloCodec, { host: 'pencode', capabilities: 511 }));
+    await writer.send(Kind.Initialize, 1, encode(HelloCodec, { host: 'pencode', capabilities: Capability.All }));
     const registered = await reader.read(); assert.equal(registered?.kind, Kind.Register);
     const contributions = decode(ContributionsCodec, registered!.payload);
     assert.equal(contributions.actions[0]?.default, true); assert.equal(contributions.actionService, false);
@@ -311,7 +311,7 @@ test('one Office process keeps navigation independent for two views of the same 
       return decode(EditorReplyCodec, response!.payload);
     };
     for (const session of [1, 2]) {
-      await writer.send(Kind.Initialize, 1, encode(HelloCodec, { capabilities: 1023 }), session);
+      await writer.send(Kind.Initialize, 1, encode(HelloCodec, { capabilities: Capability.All }), session);
       assert.equal((await reader.read())?.session, session);
       assert.match((await request(session)).view!.html, /<article[^>]*>.*独立第一张/s);
       if (session === 1) assert.match((await request(1, 'click', 'slide-1')).view!.html, /<article[^>]*>.*独立第二张/s);

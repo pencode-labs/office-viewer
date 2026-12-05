@@ -4,7 +4,7 @@ import { GridSheet } from './grid.js';
 import type { Cell, GridWindow } from './grid.js';
 import { elements, parseXml, rangeAttribute } from './xml.js';
 import type { XmlRange } from './xml.js';
-export interface Sheet { name: string; part: string }
+export interface Sheet { name: string; part: string; hidden: boolean }
 function columnPixels(value: string, fallback: number): number {
   const width = Number(value);
   return value && Number.isFinite(width) && width > 0 && width <= 255 ? Math.floor((256 * width + 18) / 256 * 7) : fallback;
@@ -34,14 +34,15 @@ export class Workbook {
   readonly alignments: string[];
   private readonly custom = new Map<number, string>();
   private readonly date1904: boolean;
-  constructor(readonly archive: Archive) {
+  constructor(readonly archive: Archive, includeHidden = false) {
     const root = archive.xml('xl/workbook.xml'), relations = archive.relations('xl/workbook.xml');
     const date = attr(descendants(root, 'workbookPr').next().value, 'date1904');
     this.date1904 = date === '1' || date === 'true';
     for (const sheet of descendants(root, 'sheet')) {
-      if (attr(sheet, 'state') === 'hidden' || attr(sheet, 'state') === 'veryHidden') continue;
+      const hidden = ['hidden', 'veryHidden'].includes(attr(sheet, 'state'));
+      if (hidden && !includeHidden) continue;
       const part = relations.get(attr(sheet, 'r:id'));
-      if (part) this.sheets.push({ name: attr(sheet, 'name'), part });
+      if (part) this.sheets.push({ name: attr(sheet, 'name'), part, hidden });
     }
     if (!this.sheets.length) throw new Error('Excel 文件没有可预览的工作表');
     this.shared = archive.source('xl/sharedStrings.xml', false);
@@ -94,7 +95,7 @@ export class Workbook {
     }
     return value;
   }
-  open(index: number): SheetData { return new SheetData(this, this.sheets[index]!); }
+  open(index: number, comparison = false): SheetData { return new SheetData(this, this.sheets[index]!, comparison); }
 }
 class SheetData extends GridSheet {
   private readonly xml: string;
@@ -102,7 +103,7 @@ class SheetData extends GridSheet {
   private readonly rows: number[] = [];
   private readonly widths = new Map<number, number>();
   private readonly heights = new Map<number, number>();
-  constructor(private readonly book: Workbook, sheet: Sheet) {
+  constructor(private readonly book: Workbook, sheet: Sheet, comparison: boolean) {
     super();
     const source = this.xml = book.archive.source(sheet.part);
     const format = elements(source, 'sheetFormatPr').next().value;
@@ -122,16 +123,18 @@ class SheetData extends GridSheet {
       previous = number;
       const height = rangeAttribute(source, row, 'ht');
       if (height) this.heights.set(number, rowPixels(height, this.defaultHeight));
+      rows.set(number, [row.start, row.end]);
+      this.rowCount = Math.max(this.rowCount, number);
+      if (comparison) continue;
       let column = 0;
       for (const cell of elements(source, 'c', row.head, row.end)) {
         const ref = rangeAttribute(source, cell, 'r');
         column = ref ? columnNumber(ref) : column + 1;
         if (column > 0 && column <= 16384) this.columnCount = Math.max(this.columnCount, column);
       }
-      rows.set(number, [row.start, row.end]);
-      this.rowCount = Math.max(this.rowCount, number);
     }
     for (const [number, range] of [...rows].sort((a, b) => a[0] - b[0])) this.rows.push(number, ...range);
+    if (comparison) return;
     // Inline only genuinely small payloads, including shared-string expansion.
     // Large sheets never format their offscreen cells during initial opening.
     let budget = book.alignments.reduce((n, css) => n+css.length*6+8, 0) + (this.widths.size+this.heights.size)*32;
@@ -144,7 +147,7 @@ class SheetData extends GridSheet {
       }
     }
   }
-  protected *cells(window?: GridWindow): Generator<Cell> {
+  *readCells<T>(read: (row: number, column: number, cell: XmlNode, book: Workbook) => T | undefined, window?: GridWindow): Generator<T, void> {
     let low = 0, high = this.rows.length / 3;
     if (window && !window.all) {
       while (low < high) {
@@ -165,10 +168,13 @@ class SheetData extends GridSheet {
       }
       for (const [c, range] of [...cells].sort((a, b) => a[0]-b[0])) {
         const cell = parseXml(this.xml.slice(range.start, range.end))[0]!;
-        const value = this.book.value(cell);
-        if (value) yield [r, c, value, this.book.alignments[Number(attr(cell, 's'))] ? Number(attr(cell, 's'))+1 : 0];
+        const value = read(r, c, cell, this.book);
+        if (value !== undefined) yield value;
       }
     }
+  }
+  protected cells(window?: GridWindow): Generator<Cell, void> {
+    return this.readCells(previewCell, window);
   }
   protected override metadata() {
     return {
@@ -177,4 +183,11 @@ class SheetData extends GridSheet {
       columnSizes: Array.from(this.widths).filter(([, size]) => size !== this.defaultWidth),
     };
   }
+}
+
+function previewCell(row: number, column: number, cell: XmlNode, book: Workbook): Cell | undefined {
+  const value = book.value(cell);
+  if (!value) return;
+  const style = Number(attr(cell, 's'));
+  return [row, column, value, book.alignments[style] ? style + 1 : 0];
 }

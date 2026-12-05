@@ -7,6 +7,7 @@ import { escape } from './render.js';
 import { PagedPreview } from './pages.js';
 import { Workbook } from './workbook.js';
 import { elements, parseXml } from './xml.js';
+import { comparisonViewer } from './comparison.js';
 import { CsvSheet, readCsv } from './csv.js';
 import type { GridSheet, GridWindow } from './grid.js';
 import type { EditorMessage, EditorReply, Input } from '@pencode/peb';
@@ -206,9 +207,14 @@ export class OfficeDocument {
 export function createViewer(signal: AbortSignal): (message: EditorMessage) => Promise<Input<EditorReply>> {
   signal.throwIfAborted();
   let document: OfficeDocument | undefined;
+  let compare: ReturnType<typeof comparisonViewer> | undefined;
   signal.addEventListener('abort', () => { document?.close(); document = undefined; }, { once: true });
   return async message => {
     signal.throwIfAborted();
+    if (message.editor === 'excel-diff') {
+      compare ??= comparisonViewer(signal,css);
+      return compare(message);
+    }
     if (message.editor !== 'office') throw new Error('未知的 Office 编辑工具');
     try {
       if (message.event.kind === 'grid' && document?.path === message.path) return document.chunk(message.event.ref, message.event.value);

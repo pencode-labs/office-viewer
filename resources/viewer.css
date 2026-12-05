@@ -101,3 +101,9 @@
 .office-content .pencode-grid-header { background: var(--vscode-editorWidget-background); font-weight: 600; }
 .office-content .pencode-grid-cell[role="rowheader"] { cursor: pointer; }
 .office-content .pencode-grid-cell[aria-selected="true"] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
+
+.comparison-panes, .comparison-pane { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.comparison-pane { flex-direction: column; }
+.comparison-pane + .comparison-pane { border-left: 1px solid var(--vscode-editorGroup-border); }
+.comparison-pane > header { flex-shrink: 0; padding: 4px 8px; color: var(--vscode-descriptionForeground); border-bottom: 1px solid var(--vscode-editorGroup-border); }
+.comparison-navigation { display: flex; align-items: center; gap: 4px; font-size: 12px; }

@@ -60,12 +60,12 @@ export abstract class GridSheet {
     if (transfer.done) this.transfer = undefined;
     return `<div data-pencode-grid-chunk="${escape(JSON.stringify(payload))}"></div>`;
   }
-  render(): string {
+  render(ref = 'office-grid', reveal?: readonly number[]): string {
     const grid = {
       rows: Math.max(100, this.rowCount), columns: Math.max(26, this.columnCount),
-      rowHeight: Math.max(21, this.defaultHeight), columnWidth: this.defaultWidth,
+      rowHeight: Math.max(21, this.defaultHeight), columnWidth: this.defaultWidth, reveal,
       ...this.inline ? { ...this.metadata(), cells: this.inline } : { source: this.source, styles: [''], cells: [] },
     };
-    return `<div class="sheet-grid" data-ref="office-grid" data-pencode-highlight-rows data-pencode-highlight-cells data-pencode-autofit-rows data-pencode-grid="${escape(JSON.stringify(grid))}"></div>`;
+    return `<div class="sheet-grid" data-ref="${ref}" ${ref === 'office-grid' ? 'data-pencode-highlight-rows data-pencode-highlight-cells data-pencode-autofit-rows' : ''} data-pencode-grid="${escape(JSON.stringify(grid))}"></div>`;
   }
 }
