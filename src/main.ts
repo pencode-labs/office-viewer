@@ -1,4 +1,4 @@
-import { ActionLocation, Match, serveExtension } from '@pencode/peb';
+import { ActionLocation, Match, log, serveExtension } from '@pencode/peb';
 import { createViewer } from './viewer.js';
 await serveExtension({ actions: [{
   id: 'office', text: 'Office Viewer', tooltip: 'Office 预览',
@@ -7,4 +7,7 @@ await serveExtension({ actions: [{
 }, {
   id: 'excel-diff', text: 'Excel 单元格对比', location: ActionLocation.CompareWith,
   selectors: ['.xlsx', '.XLSX'].map(pattern => ({ match: Match.FileSuffix, pattern })),
-}] }, { newEditor: createViewer }).catch(error => { console.error(error); process.exitCode = 1; });
+}] }, { newEditor: createViewer }).catch(error => {
+  log('ERROR', error instanceof Error ? error.stack ?? error.message : String(error));
+  process.exitCode = 1;
+});
