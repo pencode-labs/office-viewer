@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: pencode-labs/pencode
-          ref: ebe028bcb28e924fceb035df5459963bde5125b6 # PEB v20 with comparison editors
+          ref: 545b825ade58344c719add4d370b19b6fc63f95e # PEB v20 with structured logging
           sparse-checkout: peb/ts
           path: pencode
           persist-credentials: false
